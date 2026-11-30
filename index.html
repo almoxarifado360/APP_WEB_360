@@ -836,6 +836,15 @@ function renderEntrada(){
   <section class="panel">
     <div class="limit">Pesquise o material que chegou e informe a quantidade recebida.</div>
     <div class="searchbox"><input id="entrySearch" class="input" placeholder="Digite o material, código ou marca" oninput="searchEntrada(this.value)"><div id="entrySuggestions" class="suggestions" style="display:none"></div></div>
+    <div class="field" style="margin-top:14px">
+      <label>Ou inserir uma lista de materiais</label>
+      <textarea id="entryBulk" class="input bulkbox" placeholder="Cole uma linha por material. Ex.:\nAUT001 2\nROL008 5\nTIG133 10"></textarea>
+      <div class="limit">Informe o código interno e a quantidade recebida. Formatos aceitos: AUT001 2, AUT001;2 ou AUT001 | 2.</div>
+      <div class="inventory-actions">
+        <button class="secondary" id="entryReadList" onclick="importEntryList()">📋 LER LISTA</button>
+        <button class="secondary" onclick="clearEntryList()">LIMPAR LISTA</button>
+      </div>
+    </div>
     <div id="entryItems" class="items" style="margin-top:10px"></div>
   </section>
   <section class="panel">
@@ -868,7 +877,7 @@ async function searchEntrada(q){
   },250);
 }
 function addEntryItem(p){
-  if(state.entryItems.some(x=>x.code===p.code)){toast('Esse material já foi adicionado.');return}
+  if(state.entryItems.some(x=>String(x.code).toUpperCase()===String(p.code).toUpperCase())){toast('Esse material já foi adicionado.');return}
   state.entryItems.push({...p,qty:1}); renderEntryItems(); $('entrySearch').value=''; $('entrySuggestions').style.display='none';
 }
 function renderEntryItems(){
@@ -879,6 +888,67 @@ function renderEntryItems(){
 }
 function removeEntryItem(i){state.entryItems.splice(i,1);renderEntryItems()}
 function renderEntrySummary(){const el=$('entrySummary');if(el)el.textContent=state.entryItems.length?`${state.entryItems.length} material(is) selecionado(s). O estoque será acrescido após a confirmação.`:'Adicione os materiais recebidos.'}
+function clearEntryList(){const field=$('entryBulk');if(field)field.value='';toast('Lista limpa. Os materiais já carregados foram preservados.')}
+function parseEntryLine(line){
+  let t=String(line||'').trim();
+  if(!t)return null;
+  t=t.replace(/^[-•]+\s*/, '');
+  const m=t.match(/^(.+?)\s*(?:\||;|,|\t)\s*(\d+(?:[\.,]\d+)?)\s*$/)
+      || t.match(/^(.+?)\s+(\d+(?:[\.,]\d+)?)\s*$/);
+  if(!m)return {code:t,qty:null};
+  return {code:m[1].trim(),qty:Number(m[2].replace(',','.'))};
+}
+async function importEntryList(){
+  const field=$('entryBulk'),button=$('entryReadList');
+  const text=String(field?.value||'');
+  if(!text.trim())return toast('Cole uma lista com código e quantidade. Ex.: AUT001 2');
+  const parsed=text.split(/\r?\n/).map(parseEntryLine).filter(Boolean);
+  const invalid=parsed.filter(x=>!x.code||!Number.isFinite(x.qty)||x.qty<=0);
+  if(invalid.length){
+    openModal(`<h3>Confira a lista</h3><div class="status err">${invalid.length} linha(s) sem código ou com quantidade inválida. Use o formato <b>AUT001 2</b>. Para entrada, a quantidade precisa ser maior que zero.</div><button class="secondary" onclick="closeModal()">FECHAR</button>`);
+    return;
+  }
+  const seen=new Set(),duplicates=[];
+  parsed.forEach(x=>{const key=x.code.toUpperCase();if(seen.has(key))duplicates.push(x.code);seen.add(key)});
+  if(duplicates.length){
+    openModal(`<h3>Códigos repetidos</h3><div class="status err">A lista contém códigos repetidos: ${duplicates.map(esc).join(', ')}. Deixe apenas uma linha por material para evitar lançar uma quantidade duplicada.</div><button class="secondary" onclick="closeModal()">FECHAR</button>`);
+    return;
+  }
+  const originalLabel=button?.textContent||'📋 LER LISTA';
+  if(button){button.disabled=true;button.textContent='LENDO CATÁLOGO...'}
+  try{
+    // Consulta o catálogo inteiro uma vez e resolve os códigos localmente.
+    const r=await jsonp({action:'inventorycatalog'});
+    if(!r||!r.ok)throw new Error(r?.error||'A planilha não retornou o catálogo de produtos.');
+    const products=Array.isArray(r.products)?r.products:[];
+    if(!products.length)throw new Error('O catálogo retornou vazio. Verifique a conexão com a planilha.');
+    const catalog=new Map(products.map(p=>[String(p.code||'').trim().toUpperCase(),p]));
+    const loaded=[],notFound=[];
+    parsed.forEach(line=>{
+      const product=catalog.get(line.code.trim().toUpperCase());
+      if(!product){notFound.push(line.code);return}
+      loaded.push({...product,qty:line.qty});
+    });
+    if(loaded.length){
+      const merged=new Map(state.entryItems.map(p=>[String(p.code).trim().toUpperCase(),p]));
+      loaded.forEach(p=>merged.set(String(p.code).trim().toUpperCase(),p));
+      state.entryItems=Array.from(merged.values());
+      renderEntryItems();
+      if($('entrySearch'))$('entrySearch').value='';
+      if($('entrySuggestions'))$('entrySuggestions').style.display='none';
+    }
+    if(notFound.length){
+      openModal(`<h3>Lista lida com pendências</h3><div class="status">${loaded.length} material(is) carregado(s) para conferência.</div><div class="status err">Não encontrei estes códigos no catálogo: ${notFound.map(esc).join(', ')}</div><p>Os materiais encontrados já estão na lista. Corrija os códigos pendentes e leia novamente.</p><button class="secondary" onclick="closeModal()">FECHAR</button>`);
+    }else{
+      if(field)field.value='';
+      toast(`${loaded.length} material(is) carregado(s). Confira as quantidades antes de registrar a entrada.`);
+    }
+  }catch(e){
+    openModal(`<h3>Não foi possível ler a lista</h3><div class="status err">${esc(e.message||'Erro desconhecido')}</div><p>Nenhum material desta lista foi adicionado.</p><button class="secondary" onclick="closeModal()">FECHAR</button>`);
+  }finally{
+    if(button){button.disabled=false;button.textContent=originalLabel}
+  }
+}
 function confirmEntrada(){
   const supplier=$('entrySupplier').value.trim(), nf=$('entryNF').value.trim();
   if(!supplier)return toast('Informe o fornecedor.');

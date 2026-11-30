@@ -1,9 +1,9 @@
-const CACHE_NAME = 'estoque-360-alertas-v31';
+const CACHE_NAME = 'estoque-360-entrada-lista-v32';
 const CORE = [
   './',
   './index.html',
   './manifest.json',
-  './logo-360-transparent.png',
+  './logo-360.png',
   './icon-192.png',
   './icon-512.png'
 ];
