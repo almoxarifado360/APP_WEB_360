@@ -827,37 +827,77 @@ function confirmBaixa(){const number=$('orderNumber').value.trim();const receive
 async function doBaixa(){closeModal();toast('Enviando para a planilha...');const number=$('orderNumber').value.trim();const receiver=$('receiver').value.trim();const cfg=DESTINOS_SAIDA[state.destination]||DESTINOS_SAIDA.os;const tx='WEB-'+Date.now()+'-'+Math.random().toString(36).slice(2,7).toUpperCase();try{const r=await post({action:'baixa',tx,type:state.destination,number,receiver,items:state.items.map(x=>({code:x.code,qty:Number(x.qty),unit:x.unit,note:x.note}))});const title=state.destination==='uso_interno'?cfg.short:`${cfg.short} — ${number}`;saveActivity({kind:'saida',title,detail:`${state.items.length} material(is) • ${receiver}`,when:nowLabel()});openModal(`<h3>✓ Saída realizada</h3><div class="status">${esc(r.message||'Operação concluída.')}</div><button class="primary" onclick="closeModal();nav('home')">VOLTAR AO INÍCIO</button>`)}catch(e){openModal(`<h3>Não foi possível concluir</h3><div class="status err">${esc(e.message)}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}}
 function renderEntrada(){
   state.entryItems=[];
+  state.entryMode='nf';
+  state.order=null;
+  state.returnItems=[];
   $('content').innerHTML=`
   <h2 class="page-title">📥 Entrada de produtos</h2>
   <section class="panel">
-    <div class="field"><label>Fornecedor</label><input id="entrySupplier" class="input" placeholder="Nome do fornecedor"></div>
-    <div class="field"><label>Nota fiscal</label><input id="entryNF" class="input" inputmode="numeric" placeholder="Número da NF-e"></div>
-  </section>
-  <section class="panel">
-    <div class="limit">Pesquise o material que chegou e informe a quantidade recebida.</div>
-    <div class="searchbox"><input id="entrySearch" class="input" placeholder="Digite o material, código ou marca" oninput="searchEntrada(this.value)"><div id="entrySuggestions" class="suggestions" style="display:none"></div></div>
-    <div class="field" style="margin-top:14px">
-      <label>Ou inserir uma lista de materiais</label>
-      <textarea id="entryBulk" class="input bulkbox" placeholder="Cole uma linha por material. Ex.:\nAUT001 2\nROL008 5\nTIG133 10"></textarea>
-      <div class="limit">Informe o código interno e a quantidade recebida. Formatos aceitos: AUT001 2, AUT001;2 ou AUT001 | 2.</div>
-      <div class="inventory-actions">
-        <button class="secondary" id="entryReadList" onclick="importEntryList()">📋 LER LISTA</button>
-        <button class="secondary" onclick="clearEntryList()">LIMPAR LISTA</button>
+    <div class="field"><label>Tipo de movimentação</label>
+      <div class="inventory-actions" style="grid-template-columns:1fr 1fr;margin-top:8px">
+        <button type="button" id="entryModeNF" class="primary" onclick="setEntryMode('nf')">📄 Entrada por nota fiscal</button>
+        <button type="button" id="entryModeReturn" class="secondary" onclick="setEntryMode('retorno')">↩️ Retorno de tarefa/OS</button>
       </div>
     </div>
-    <div id="entryItems" class="items" style="margin-top:10px"></div>
+    <div id="entryInvoiceFields">
+      <div class="field"><label>Fornecedor</label><input id="entrySupplier" class="input" placeholder="Nome do fornecedor"></div>
+      <div class="field"><label>Nota fiscal</label><input id="entryNF" class="input" inputmode="numeric" placeholder="Número da NF-e"></div>
+    </div>
   </section>
-  <section class="panel">
-    <div class="field"><label>Observação</label><input id="entryObservation" class="input" placeholder="Ex.: reposição para automação, reposição de estoque..."></div>
-    <div class="summary" id="entrySummary">Adicione os materiais recebidos.</div>
-    <button class="primary greenbtn" style="margin-top:10px" onclick="confirmEntrada()">✓ REGISTRAR ENTRADA</button>
-  </section>
+  <div id="entryNFPanel">
+    <section class="panel">
+      <div class="limit">Pesquise o material que chegou e informe a quantidade recebida.</div>
+      <div class="searchbox"><input id="entrySearch" class="input" placeholder="Digite o material, código ou marca" oninput="searchEntrada(this.value)"><div id="entrySuggestions" class="suggestions" style="display:none"></div></div>
+      <div class="field" style="margin-top:14px">
+        <label>Ou inserir uma lista de materiais</label>
+        <textarea id="entryBulk" class="input bulkbox" placeholder="Cole uma linha por material. Ex.:\nAUT001 2\nROL008 5\nTIG133 10"></textarea>
+        <div class="limit">Informe o código interno e a quantidade recebida. Formatos aceitos: AUT001 2, AUT001;2 ou AUT001 | 2.</div>
+        <div class="inventory-actions">
+          <button class="secondary" id="entryReadList" onclick="importEntryList()">📋 LER LISTA</button>
+          <button class="secondary" onclick="clearEntryList()">LIMPAR LISTA</button>
+        </div>
+      </div>
+      <div id="entryItems" class="items" style="margin-top:10px"></div>
+    </section>
+    <section class="panel">
+      <div class="field"><label>Observação</label><input id="entryObservation" class="input" placeholder="Ex.: reposição para automação, reposição de estoque..."></div>
+      <div class="summary" id="entrySummary">Adicione os materiais recebidos.</div>
+      <button class="primary greenbtn" style="margin-top:10px" onclick="confirmEntrada()">✓ REGISTRAR ENTRADA</button>
+    </section>
+  </div>
+  <div id="entryReturnPanel" style="display:none">
+    <section class="panel">
+      <div class="summary">Localize a OS ou tarefa que recebeu os materiais. O sistema mostrará somente o saldo que ainda está disponível para devolução. Informe quanto voltou sem uso; o estoque será acrescido ao confirmar.</div>
+      <div class="field" style="margin-top:14px"><label>Tipo de origem</label><select id="returnType" class="select"><option value="tarefa" selected>Tarefa</option><option value="os">OS</option></select></div>
+      <div class="field"><label>Nome da tarefa ou número da OS</label><input id="returnNumber" class="input" type="text" maxlength="80" placeholder="Ex.: Hidromix, Mundial ou 4579"></div>
+      <button type="button" class="primary orangebtn" onclick="findOrder()">🔎 LOCALIZAR MATERIAIS</button>
+    </section>
+    <div id="returnResult"></div>
+  </div>
   <section class="section-card" style="margin-top:12px">
-    <div class="section-head"><div><h3>📥 Histórico de entradas</h3><p>Entradas registradas no ESTOQUE 360.</p></div><button class="refresh" onclick="carregarHistoricoEntradas()">⟳ Atualizar</button></div>
+    <div class="section-head"><div><h3>📥 Histórico de entradas</h3><p>Entradas por nota fiscal registradas no ESTOQUE 360.</p></div><button class="refresh" onclick="carregarHistoricoEntradas()">⟳ Atualizar</button></div>
     <div class="searchbox" style="margin-bottom:10px"><input id="entryHistorySearch" class="input" placeholder="Pesquisar por NF ou fornecedor" oninput="carregarHistoricoEntradasDebounced(this.value)"></div>
     <div id="entryHistoryList" class="activity-list"><div class="empty">Carregando...</div></div>
   </section>`;
+  setEntryMode('nf');
   carregarHistoricoEntradas();
+}
+function setEntryMode(mode){
+  state.entryMode=mode==='retorno'?'retorno':'nf';
+  const invoice=state.entryMode==='nf';
+  const invoiceFields=$('entryInvoiceFields'),nfPanel=$('entryNFPanel'),returnPanel=$('entryReturnPanel');
+  if(invoiceFields)invoiceFields.style.display=invoice?'block':'none';
+  if(nfPanel)nfPanel.style.display=invoice?'block':'none';
+  if(returnPanel)returnPanel.style.display=invoice?'none':'block';
+  const nfBtn=$('entryModeNF'),returnBtn=$('entryModeReturn');
+  if(nfBtn)nfBtn.className=invoice?'primary':'secondary';
+  if(returnBtn)returnBtn.className=invoice?'secondary':'primary';
+  if(!invoice){
+    state.order=null;
+    state.returnItems=[];
+    const result=$('returnResult');
+    if(result)result.innerHTML='<section class="panel"><div class="empty">Informe a tarefa ou OS para localizar os materiais disponíveis para retorno.</div></section>';
+  }
 }
 let entrySearchTimer; let entryRequestId=0;
 async function searchEntrada(q){
@@ -1042,7 +1082,7 @@ function renderCalendarDay(){
 async function returnFromMovement(tx){try{const m=await jsonp({action:'movement',tx});if(!m.ok)throw new Error(m.error||'Movimentação não encontrada.');if(m.kind!=='saida'||!['os','tarefa'].includes(m.type))throw new Error('A devolução direta está disponível para saídas de OS e Tarefas.');renderReturnLookup({type:m.type,number:m.number})}catch(e){openModal(`<h3>Não foi possível abrir a devolução</h3><div class="status err">${esc(e.message)}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}
 }
 
-async function findOrder(){const type=$('returnType').value,number=$('returnNumber').value.trim();if(!number)return toast('Informe a referência.');$('returnResult').innerHTML='<section class="panel">Localizando materiais...</section>';try{const r=await jsonp({action:'order',type,number});if(!r.ok)throw new Error(r.error);state.order=r;state.returnItems=r.items.map(x=>({...x,qty:0}));renderReturnResult()}catch(e){$('returnResult').innerHTML=`<section class="panel"><div class="status err">${esc(e.message)}</div></section>`}}
+async function findOrder(){const type=$('returnType').value,number=$('returnNumber').value.trim();if(!number)return toast('Informe a referência.');const result=$('returnResult');if(result)result.innerHTML='<section class="panel">Localizando materiais...</section>';try{const r=await jsonp({action:'order',type,number});if(!r.ok)throw new Error(r.error);state.order=r;state.returnItems=r.items.map(x=>({...x,qty:0}));renderReturnResult()}catch(e){if(result)result.innerHTML=`<section class="panel"><div class="status err">${esc(e.message)}</div></section>`}}
 function renderReturnResult(){const r=state.order;$('returnResult').innerHTML=`<section class="panel"><div class="order-found">✓ ${esc(r.label)} encontrada<br><small>Recebedor: ${esc(r.receiver||'Não informado')}</small></div><div class="items">${r.items.map((p,i)=>`<div class="order-item"><div class="row"><div><b>${esc(p.description)}</b><br><small>${esc(p.code)} • Retirado: ${p.withdrawn} • Já devolvido: ${p.returned} • Disponível: ${p.available}</small></div><input class="returnqty" type="number" min="0" max="${p.available}" step="any" value="0" onchange="state.returnItems[${i}].qty=Number(this.value)"></div></div>`).join('')}</div><button class="primary greenbtn" style="margin-top:12px" onclick="confirmReturn()">✓ CONFIRMAR DEVOLUÇÃO</button></section>`}
 function confirmReturn(){const items=state.returnItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));if(!items.length)return toast('Informe pelo menos uma quantidade para devolver.');if(state.returnItems.some(x=>Number(x.qty)>Number(x.available)))return toast('A quantidade devolvida não pode ser maior que o disponível.');openModal(`<h3>Confirmar devolução</h3><div class="summary">${items.length} material(is) voltarão ao estoque.</div><div class="modalactions"><button class="primary greenbtn" onclick="doReturn()">CONFIRMAR DEVOLUÇÃO</button><button class="secondary" onclick="closeModal()">CANCELAR</button></div>`)}
 async function doReturn(){closeModal();toast('Registrando devolução...');const tx='DEV-'+Date.now()+'-'+Math.random().toString(36).slice(2,7).toUpperCase();const items=state.returnItems.filter(x=>x.qty>0).map(x=>({code:x.code,qty:Number(x.qty)}));try{const r=await post({action:'devolucao',tx,type:state.order.type,number:state.order.number,items});saveActivity({kind:'devolucao',title:`${state.order.type==='os'?'OS':'Tarefa'} ${state.order.number}`,detail:`${items.length} material(is) devolvido(s) • ${state.order.receiver||'Recebedor não informado'}`,when:nowLabel()});openModal(`<h3>✓ Devolução realizada</h3><div class="status">${esc(r.message||'Materiais devolvidos ao estoque.')}</div><button class="primary" onclick="closeModal();nav('home')">VOLTAR AO INÍCIO</button>`)}catch(e){openModal(`<h3>Não foi possível concluir</h3><div class="status err">${esc(e.message)}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}}
