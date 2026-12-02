@@ -1,4 +1,4 @@
-const CACHE_NAME = 'estoque-360-entrada-retorno-v33';
+const CACHE_NAME = 'estoque-360-entrada-retorno-avulso-v34';
 const CORE = [
   './',
   './index.html',

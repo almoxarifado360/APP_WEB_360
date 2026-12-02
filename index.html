@@ -616,9 +616,10 @@ const DESTINOS_SAIDA={
   outro:{label:'Outro',short:'Outro',refLabel:'Referência',placeholder:'Informe a referência da saída'}
 };
 const _todayCalendar=new Date();
-const state={page:'home',items:[],entryItems:[],order:null,returnItems:[],destination:'os',activities:[],inventoryItems:[],calendarYear:_todayCalendar.getFullYear(),calendarMonth:_todayCalendar.getMonth()+1,calendarSelectedDay:_todayCalendar.getDate(),calendarMovements:[],calendarFilter:'todos'};
+const state={page:'home',items:[],entryItems:[],order:null,returnItems:[],returnExtraItems:[],returnPendingTx:'',destination:'os',activities:[],inventoryItems:[],calendarYear:_todayCalendar.getFullYear(),calendarMonth:_todayCalendar.getMonth()+1,calendarSelectedDay:_todayCalendar.getDate(),calendarMovements:[],calendarFilter:'todos'};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
+function normClient_(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()}
 function toast(msg){$('toast').textContent=msg;$('toast').style.display='block';clearTimeout(window._toast);window._toast=setTimeout(()=>$('toast').style.display='none',3200)}
 function apiReady(){if(API_URL.startsWith('COLE_')){toast('Configure a URL da API no index.html.');return false}return true}
 function jsonp(params){return new Promise((resolve,reject)=>{if(!apiReady())return reject(new Error('API não configurada.'));const cb='cb_'+Date.now()+'_'+Math.random().toString(36).slice(2);const script=document.createElement('script');const qs=new URLSearchParams({...params,callback:cb});const timer=setTimeout(()=>{cleanup();reject(new Error('Tempo esgotado ao consultar a planilha.'))},30000);function cleanup(){clearTimeout(timer);delete window[cb];script.remove()}window[cb]=data=>{cleanup();resolve(data)};script.onerror=()=>{cleanup();reject(new Error('Não foi possível conectar à API.'))};script.src=API_URL+'?'+qs.toString();document.body.appendChild(script)})}
@@ -830,6 +831,8 @@ function renderEntrada(){
   state.entryMode='nf';
   state.order=null;
   state.returnItems=[];
+  state.returnExtraItems=[];
+  state.returnPendingTx='';
   $('content').innerHTML=`
   <h2 class="page-title">📥 Entrada de produtos</h2>
   <section class="panel">
@@ -895,6 +898,8 @@ function setEntryMode(mode){
   if(!invoice){
     state.order=null;
     state.returnItems=[];
+    state.returnExtraItems=[];
+    state.returnPendingTx='';
     const result=$('returnResult');
     if(result)result.innerHTML='<section class="panel"><div class="empty">Informe a tarefa ou OS para localizar os materiais disponíveis para retorno.</div></section>';
   }
@@ -1082,10 +1087,113 @@ function renderCalendarDay(){
 async function returnFromMovement(tx){try{const m=await jsonp({action:'movement',tx});if(!m.ok)throw new Error(m.error||'Movimentação não encontrada.');if(m.kind!=='saida'||!['os','tarefa'].includes(m.type))throw new Error('A devolução direta está disponível para saídas de OS e Tarefas.');renderReturnLookup({type:m.type,number:m.number})}catch(e){openModal(`<h3>Não foi possível abrir a devolução</h3><div class="status err">${esc(e.message)}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}
 }
 
-async function findOrder(){const type=$('returnType').value,number=$('returnNumber').value.trim();if(!number)return toast('Informe a referência.');const result=$('returnResult');if(result)result.innerHTML='<section class="panel">Localizando materiais...</section>';try{const r=await jsonp({action:'order',type,number});if(!r.ok)throw new Error(r.error);state.order=r;state.returnItems=r.items.map(x=>({...x,qty:0}));renderReturnResult()}catch(e){if(result)result.innerHTML=`<section class="panel"><div class="status err">${esc(e.message)}</div></section>`}}
-function renderReturnResult(){const r=state.order;$('returnResult').innerHTML=`<section class="panel"><div class="order-found">✓ ${esc(r.label)} encontrada<br><small>Recebedor: ${esc(r.receiver||'Não informado')}</small></div><div class="items">${r.items.map((p,i)=>`<div class="order-item"><div class="row"><div><b>${esc(p.description)}</b><br><small>${esc(p.code)} • Retirado: ${p.withdrawn} • Já devolvido: ${p.returned} • Disponível: ${p.available}</small></div><input class="returnqty" type="number" min="0" max="${p.available}" step="any" value="0" onchange="state.returnItems[${i}].qty=Number(this.value)"></div></div>`).join('')}</div><button class="primary greenbtn" style="margin-top:12px" onclick="confirmReturn()">✓ CONFIRMAR DEVOLUÇÃO</button></section>`}
-function confirmReturn(){const items=state.returnItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));if(!items.length)return toast('Informe pelo menos uma quantidade para devolver.');if(state.returnItems.some(x=>Number(x.qty)>Number(x.available)))return toast('A quantidade devolvida não pode ser maior que o disponível.');openModal(`<h3>Confirmar devolução</h3><div class="summary">${items.length} material(is) voltarão ao estoque.</div><div class="modalactions"><button class="primary greenbtn" onclick="doReturn()">CONFIRMAR DEVOLUÇÃO</button><button class="secondary" onclick="closeModal()">CANCELAR</button></div>`)}
-async function doReturn(){closeModal();toast('Registrando devolução...');const tx='DEV-'+Date.now()+'-'+Math.random().toString(36).slice(2,7).toUpperCase();const items=state.returnItems.filter(x=>x.qty>0).map(x=>({code:x.code,qty:Number(x.qty)}));try{const r=await post({action:'devolucao',tx,type:state.order.type,number:state.order.number,items});saveActivity({kind:'devolucao',title:`${state.order.type==='os'?'OS':'Tarefa'} ${state.order.number}`,detail:`${items.length} material(is) devolvido(s) • ${state.order.receiver||'Recebedor não informado'}`,when:nowLabel()});openModal(`<h3>✓ Devolução realizada</h3><div class="status">${esc(r.message||'Materiais devolvidos ao estoque.')}</div><button class="primary" onclick="closeModal();nav('home')">VOLTAR AO INÍCIO</button>`)}catch(e){openModal(`<h3>Não foi possível concluir</h3><div class="status err">${esc(e.message)}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}}
+async function findOrder(){
+  const type=$('returnType').value,number=$('returnNumber').value.trim();
+  if(!number)return toast('Informe a referência.');
+  const result=$('returnResult');
+  if(result)result.innerHTML='<section class="panel">Localizando materiais...</section>';
+  state.returnPendingTx='';
+  try{
+    const r=await jsonp({action:'order',type,number});
+    if(r && r.ok){
+      state.order=r;
+    }else if(r && /não encontrada/i.test(String(r.error||''))){
+      // Permite retorno de material comprado por fora mesmo quando não houve retirada original cadastrada no estoque.
+      state.order={ok:true,type,number,label:`${type==='os'?'OS':'Tarefa'} ${number}`,receiver:'',items:[],untracked:true};
+    }else{
+      throw new Error((r&&r.error)||'Não foi possível localizar a OS/tarefa.');
+    }
+    state.returnItems=(state.order.items||[]).map(x=>({...x,qty:0}));
+    state.returnExtraItems=[];
+    renderReturnResult();
+  }catch(e){
+    if(result)result.innerHTML=`<section class="panel"><div class="status err">${esc(e.message)}</div></section>`;
+  }
+}
+function renderReturnResult(){
+  const r=state.order;
+  if(!$('returnResult')||!r)return;
+  const originalItems=(r.items||[]).length?`<div class="items">${r.items.map((p,i)=>`<div class="order-item"><div class="row"><div><b>${esc(p.description)}</b><br><small>${esc(p.code)} • Retirado: ${p.withdrawn} • Já devolvido: ${p.returned} • Disponível: ${p.available}</small></div><input class="returnqty" type="number" min="0" max="${p.available}" step="any" value="${esc(state.returnItems[i]?.qty??0)}" onchange="state.returnItems[${i}].qty=Number(this.value);renderReturnSummary()"></div></div>`).join('')}</div>`:'<div class="empty">Não há materiais de estoque disponíveis para devolução nesta referência. Você ainda pode adicionar materiais avulsos comprados por fora.</div>';
+  const extraItems=state.returnExtraItems.length?`<div class="items" style="margin-top:10px">${state.returnExtraItems.map((p,i)=>`<div class="order-item"><div class="row"><div><b>${esc(p.description)}</b><br><small>${esc(p.code)} • Material avulso • Estoque atual: ${esc(p.stock)} ${esc(p.unit)}</small></div><button class="remove" onclick="removeReturnExtraItem(${i})">🗑</button><input class="returnqty" type="number" min="0.001" step="any" value="${esc(p.qty)}" onchange="state.returnExtraItems[${i}].qty=Number(this.value);renderReturnSummary()"></div></div>`).join('')}</div>`:'<div class="empty">Nenhum material avulso adicionado.</div>';
+  $('returnResult').innerHTML=`
+    <section class="panel">
+      <div class="order-found">✓ ${esc(r.label)} encontrada<br><small>Recebedor: ${esc(r.receiver||'Não informado')}</small></div>
+      <h3 style="margin:0 0 10px">Materiais retirados pelo estoque</h3>
+      ${originalItems}
+    </section>
+    <section class="panel">
+      <h3 style="margin:0 0 8px">📦 Materiais avulsos — compras por fora</h3>
+      <div class="summary">Use esta lista para materiais comprados diretamente, sem NF-e ou cupom fiscal, que estão voltando sem uso. Informe o código interno e a quantidade. Eles serão acrescentados ao estoque e vinculados a esta ${r.type==='os'?'OS':'tarefa'}, sem consumir o saldo de devolução dos materiais originalmente retirados.</div>
+      <div class="field" style="margin-top:12px"><label>Ou inserir uma lista de códigos e quantidades</label><textarea id="returnExtraBulk" class="input bulkbox" placeholder="Ex.:\nAUT001 2\nROL008 5\nTIG133 10"></textarea><div class="limit">Um material por linha. Formatos aceitos: AUT001 2, AUT001;2 ou AUT001 | 2.</div><div class="inventory-actions"><button class="secondary" id="returnExtraReadList" onclick="importReturnExtraList()">📋 LER LISTA</button><button class="secondary" onclick="clearReturnExtraList()">LIMPAR LISTA</button></div></div>
+      <div id="returnExtraItems">${extraItems}</div>
+    </section>
+    <section class="panel">
+      <div class="summary" id="returnSummary">Confira as quantidades que voltarão ao estoque.</div>
+      <button class="primary greenbtn" style="margin-top:12px" onclick="confirmReturn()">✓ CONFIRMAR DEVOLUÇÃO / RETORNO</button>
+    </section>`;
+  renderReturnSummary();
+}
+function renderReturnSummary(){
+  const el=$('returnSummary');if(!el)return;
+  const normal=state.returnItems.filter(x=>Number(x.qty)>0).length;
+  const extra=state.returnExtraItems.filter(x=>Number(x.qty)>0).length;
+  el.textContent=`${normal} material(is) da retirada original + ${extra} material(is) avulso(s). O estoque será atualizado somente após a confirmação.`;
+}
+function parseReturnExtraLine(line){return parseEntryLine(line)}
+async function importReturnExtraList(){
+  const field=$('returnExtraBulk'),button=$('returnExtraReadList');
+  const text=String(field?.value||'');
+  if(!text.trim())return toast('Cole os códigos e quantidades. Ex.: AUT001 2');
+  const parsed=text.split(/\r?\n/).map(parseReturnExtraLine).filter(Boolean);
+  const invalid=parsed.filter(x=>!x.code||!Number.isFinite(x.qty)||x.qty<=0);
+  if(invalid.length){openModal(`<h3>Confira a lista</h3><div class="status err">${invalid.length} linha(s) com quantidade inválida. Use o formato <b>AUT001 2</b>. As quantidades precisam ser maiores que zero.</div><button class="secondary" onclick="closeModal()">FECHAR</button>`);return}
+  const seen=new Set(),duplicates=[];
+  parsed.forEach(x=>{const k=x.code.trim().toUpperCase();if(seen.has(k))duplicates.push(x.code);seen.add(k)});
+  if(duplicates.length){openModal(`<h3>Códigos repetidos</h3><div class="status err">A lista contém códigos repetidos: ${duplicates.map(esc).join(', ')}.</div><button class="secondary" onclick="closeModal()">FECHAR</button>`);return}
+  const originalLabel=button?.textContent||'📋 LER LISTA';
+  if(button){button.disabled=true;button.textContent='LENDO CATÁLOGO...'}
+  try{
+    const r=await jsonp({action:'inventorycatalog'});
+    if(!r||!r.ok)throw new Error(r?.error||'A planilha não retornou o catálogo.');
+    const products=Array.isArray(r.products)?r.products:[];
+    if(!products.length)throw new Error('O catálogo retornou vazio.');
+    const catalog=new Map(products.map(p=>[String(p.code||'').trim().toUpperCase(),p]));
+    const loaded=[],missing=[];
+    parsed.forEach(line=>{const p=catalog.get(line.code.trim().toUpperCase());if(!p)missing.push(line.code);else loaded.push({...p,qty:line.qty})});
+    if(missing.length){openModal(`<h3>Códigos não encontrados</h3><div class="status err">Não encontrei: ${missing.map(esc).join(', ')}.</div><p>Nenhum item desta lista foi adicionado. Confira os códigos e tente novamente.</p><button class="secondary" onclick="closeModal()">FECHAR</button>`);return}
+    const existing=new Set(state.returnExtraItems.map(p=>String(p.code).trim().toUpperCase()));
+    const dup=loaded.filter(p=>existing.has(String(p.code).trim().toUpperCase())).map(p=>p.code);
+    if(dup.length){openModal(`<h3>Materiais já adicionados</h3><div class="status err">Estes códigos já estão na lista avulsa: ${dup.map(esc).join(', ')}.</div><p>Remova ou ajuste os materiais já carregados antes de importar novamente.</p><button class="secondary" onclick="closeModal()">FECHAR</button>`);return}
+    state.returnExtraItems.push(...loaded);
+    if(field)field.value='';
+    renderReturnResult();
+    toast(`${loaded.length} material(is) avulso(s) carregado(s). Confira as quantidades.`);
+  }catch(e){openModal(`<h3>Não foi possível ler a lista</h3><div class="status err">${esc(e.message||'Erro desconhecido')}</div><button class="secondary" onclick="closeModal()">FECHAR</button>`)}
+  finally{if(button){button.disabled=false;button.textContent=originalLabel}}
+}
+function clearReturnExtraList(){const f=$('returnExtraBulk');if(f)f.value='';toast('Campo da lista limpo. Os materiais carregados foram preservados.')}
+function removeReturnExtraItem(i){state.returnExtraItems.splice(i,1);renderReturnResult()}
+function confirmReturn(){
+  const items=state.returnItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));
+  const extraItems=state.returnExtraItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));
+  if(!items.length&&!extraItems.length)return toast('Informe a quantidade dos materiais que estão voltando.');
+  if(state.returnItems.some(x=>Number(x.qty)<0||Number(x.qty)>Number(x.available)))return toast('A quantidade devolvida de materiais da retirada original não pode ser maior que o disponível.');
+  if(state.returnExtraItems.some(x=>!Number.isFinite(Number(x.qty))||Number(x.qty)<=0))return toast('Verifique as quantidades dos materiais avulsos.');
+  const description=[items.length?`${items.length} da retirada original`:null,extraItems.length?`${extraItems.length} avulso(s) sem NF/cupom`:null].filter(Boolean).join(' + ');
+  openModal(`<h3>Confirmar devolução / retorno</h3><div class="summary"><b>${esc(state.order.label)}</b><br>${esc(description)}<br>O estoque será acrescido após a confirmação.</div><div class="modalactions"><button class="primary greenbtn" onclick="doReturn()">CONFIRMAR RETORNO</button><button class="secondary" onclick="closeModal()">CANCELAR</button></div>`);
+}
+async function doReturn(){
+  closeModal();toast('Registrando retorno ao estoque...');
+  const tx=state.returnPendingTx||(state.returnPendingTx='DEV-'+Date.now()+'-'+Math.random().toString(36).slice(2,7).toUpperCase());
+  const items=state.returnItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));
+  const extraItems=state.returnExtraItems.filter(x=>Number(x.qty)>0).map(x=>({code:x.code,qty:Number(x.qty)}));
+  try{
+    const r=await post({action:'devolucao',tx,type:state.order.type,number:state.order.number,items,extraItems});
+    state.returnPendingTx='';
+    saveActivity({kind:'devolucao',title:`${state.order.type==='os'?'OS':'Tarefa'} ${state.order.number}`,detail:`${items.length} item(ns) da retirada + ${extraItems.length} avulso(s) • ${state.order.receiver||'Retorno de materiais'}`,when:nowLabel()});
+    openModal(`<h3>✓ Retorno realizado</h3><div class="status">${esc(r.message||'Materiais devolvidos ao estoque.')}</div><button class="primary" onclick="closeModal();nav('home')">VOLTAR AO INÍCIO</button>`);
+  }catch(e){openModal(`<h3>Não foi possível concluir</h3><div class="status err">${esc(e.message)}</div><p>Não clique novamente com outra TX sem conferir o histórico. A tentativa mantém o mesmo identificador para permitir consulta/repetição segura.</p><button class="secondary" onclick="closeModal()">FECHAR</button>`)}
+}
 
 let inventorySearchTimer; let inventorySearchId=0;
 function renderInventario(){
@@ -1337,15 +1445,17 @@ function showMovementModal(m){
   const status=String(m.status||'ATIVA').toUpperCase();
   const items=(m.items||[]).map(i=>`<div class="mvline"><b>${esc(i.description)}</b><br><small>${esc(i.code)} • ${esc(i.qty)} ${esc(i.unit||'UN')}</small></div>`).join('');
   let meta=ent?`Fornecedor: <b>${esc(m.supplier||'—')}</b><br>NF-e: <b>${esc(m.nf||'—')}</b>`:`${m.title||''}<br>Recebedor: <b>${esc(m.receiver||'—')}</b>`;
-  const canEdit=status==='ATIVA';
+  const active=status==='ATIVA';
+  const canEdit=active&&m.editable!==false;
   openModal(`<h3>${dev?'↩️':ent?'📥':'📤'} ${esc(m.title||'Movimentação')}</h3>
     <div class="movement-detail">
       <div class="mvline">${meta}</div>
       <div class="mvline">Data: <b>${esc(formatServerDate(m.when))}</b><br>Operador: <b>${esc(m.operator||'—')}</b><br>Status: <b>${esc(status)}</b></div>
       <div class="mvline"><b>Materiais</b>${items||'<div>Sem itens.</div>'}</div>
+      ${m.origin&&normClient_(m.origin).includes('RETORNO AVULSO')?'<div class="summary">Retorno de compra avulsa sem NF-e/cupom. Para corrigir, desfaça esta movimentação e registre novamente.</div>':''}
     </div>
-    ${canEdit?`<div class="movement-actions">
-      <button class="primary" onclick="startEditMovement('${esc(m.tx)}')">✏️ EDITAR</button>
+    ${active?`<div class="movement-actions">
+      ${canEdit?`<button class="primary" onclick="startEditMovement('${esc(m.tx)}')">✏️ EDITAR</button>`:''}
       <button class="secondary" onclick="confirmCancelMovement('${esc(m.tx)}')">↩️ DESFAZER</button>
       ${m.kind==='saida'&&['os','tarefa'].includes(m.type)?`<button class="primary greenbtn" style="grid-column:1/-1" onclick="closeModal();returnFromMovement('${esc(m.tx)}')">↩️ DEVOLVER MATERIAIS</button>`:''}
       <button class="secondary" style="grid-column:1/-1" onclick="confirmCancelMovement('${esc(m.tx)}',true)">🗑️ EXCLUIR MOVIMENTAÇÃO</button>
